@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>tonefix</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{
+  --bg:#0e1116; --panel:#161b22; --line:#2b323c; --fg:#e6edf3; --dim:#8b949e;
+  --accent:#4fd1c5; --warn:#f0b429; --bad:#f85149; --good:#3fb950;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;height:100%;background:var(--bg);color:var(--fg);
+  font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#app{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);
+  border-bottom:1px solid var(--line);flex:0 0 auto}
+header h1{font:600 15px var(--mono);margin:0;letter-spacing:.5px}
+header .sp{flex:1}
+.pill{font:600 10px var(--mono);padding:3px 7px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
+.pill.on{color:var(--good);border-color:var(--good)}
+.pill.err{color:var(--bad);border-color:var(--bad)}
+nav{display:flex;flex:0 0 auto;background:var(--panel);border-bottom:1px solid var(--line)}
+nav button{flex:1;background:none;border:none;color:var(--dim);padding:10px 0;font:600 12px var(--mono);
+  border-bottom:2px solid transparent;cursor:pointer}
+nav button.sel{color:var(--accent);border-bottom-color:var(--accent)}
+main{flex:1;position:relative;overflow:hidden}
+.panel{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:none;padding:12px}
+.panel.sel{display:block}
+.panel#p-map{padding:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.card h2{font:600 11px var(--mono);letter-spacing:.8px;text-transform:uppercase;color:var(--dim);margin:0 0 9px}
+button.act{background:var(--accent);color:#06251f;border:none;border-radius:8px;padding:11px 14px;
+  font:700 13px var(--mono);width:100%;cursor:pointer}
+button.act:disabled{background:var(--line);color:var(--dim);cursor:not-allowed}
+button.alt{background:transparent;color:var(--fg);border:1px solid var(--line)}
+button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+.row{display:flex;gap:8px;margin-top:8px}
+.row>*{flex:1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:#10151c;border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+.stat .k{font:600 9px var(--mono);letter-spacing:.7px;color:var(--dim);text-transform:uppercase}
+.stat .v{font:700 19px var(--mono);margin-top:2px;line-height:1.1}
+.stat .u{font:400 10px var(--mono);color:var(--dim)}
+canvas.plot{width:100%;display:block;border-radius:8px;background:#0a0d12;border:1px solid var(--line)}
+label.fld{display:block;font:600 10px var(--mono);letter-spacing:.6px;color:var(--dim);
+  text-transform:uppercase;margin:10px 0 4px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=number]{width:100%;background:#0a0d12;border:1px solid var(--line);color:var(--fg);
+  border-radius:6px;padding:8px;font:500 13px var(--mono)}
+.note{font-size:12px;color:var(--dim);margin-top:8px;line-height:1.5}
+.note.warn{color:var(--warn)}
+.note.bad{color:var(--bad)}
+#map{position:absolute;inset:0;background:#10151c}
+#mapbar{position:absolute;left:0;right:0;bottom:0;z-index:600;background:rgba(22,27,34,.96);
+  border-top:1px solid var(--line);padding:10px 12px;backdrop-filter:blur(6px)}
+.leaflet-container{background:#10151c}
+table{width:100%;border-collapse:collapse;font:500 11px var(--mono)}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:600;font-size:9px;letter-spacing:.6px;text-transform:uppercase}
+.tag{font:700 9px var(--mono);padding:2px 5px;border-radius:4px}
+.tag.b{background:#1d3a52;color:#79c0ff}
+.tag.l{background:#1f3d2b;color:#7ee787}
+.bigmsg{text-align:center;color:var(--dim);padding:30px 16px;font-size:13px;line-height:1.6}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <h1>tonefix</h1><div class="sp"></div>
+  <span class="pill" id="pAud">AUD</span>
+  <span class="pill" id="pGps">GPS</span>
+  <span class="pill" id="pCmp">CMP</span>
+</header>
+<nav>
+  <button data-t="sig" class="sel">SIGNAL</button>
+  <button data-t="map">MAP</button>
+  <button data-t="dat">DATA</button>
+</nav>
+<main>
+
+<section class="panel sel" id="p-sig">
+  <div class="card" id="cStart">
+    <h2>Start</h2>
+    <button class="act" id="bStart">Enable microphone &amp; sensors</button>
+    <div class="note">Needs HTTPS. Grant mic, location and motion when asked. Automatic gain control, noise
+    suppression and echo cancellation are all requested OFF — without that, levels are meaningless.</div>
+    <div class="note bad" id="startErr" style="display:none"></div>
+  </div>
+
+  <div class="card">
+    <h2>Spectrum</h2>
+    <canvas class="plot" id="cvSpec" height="300"></canvas>
+    <div class="row">
+      <button class="act alt" id="bZoom">ZOOM: FULL</button>
+      <button class="act" id="bLock">LOCK PEAK</button>
+    </div>
+    <label class="fld">Search above <span id="vMinF">7000</span> Hz</label>
+    <input type="range" id="sMinF" min="200" max="20000" step="100" value="7000">
+    <label class="fld">Band half-width &plusmn;<span id="vBw">120</span> Hz</label>
+    <input type="range" id="sBw" min="10" max="600" step="10" value="120">
+  </div>
+
+  <div class="card">
+    <h2>Locked target</h2>
+    <div class="grid">
+      <div class="stat"><div class="k">Carrier</div><div class="v" id="oF0">—<span class="u"> Hz</span></div></div>
+      <div class="stat"><div class="k">SNR</div><div class="v" id="oSnr">—<span class="u"> dB</span></div></div>
+      <div class="stat"><div class="k">Pulse rate</div><div class="v" id="oBpm">—<span class="u"> bpm</span></div></div>
+      <div class="stat"><div class="k">Duty</div><div class="v" id="oDuty">—<span class="u"> %</span></div></div>
+    </div>
+    <canvas class="plot" id="cvEnv" height="150" style="margin-top:10px"></canvas>
+    <div class="note" id="oPulseQ">Lock a carrier to begin.</div>
+  </div>
+
+  <div class="card">
+    <h2>Take a fix</h2>
+    <button class="act" id="bLevel" disabled>MARK LEVEL FIX HERE</button>
+    <div class="note">Stand still. Captures position + burst level. Take 4&ndash;8 of these spread as widely as
+    you can; this is the more reliable of the two methods.</div>
+    <button class="act alt" id="bSweep" disabled style="margin-top:12px">START BEARING SWEEP</button>
+    <div class="note">Hold the phone at arm's length and turn slowly through a full circle over ~20 s, keeping
+    your body between the phone and each direction in turn. Your torso casts a real acoustic shadow at these
+    wavelengths.</div>
+    <canvas class="plot" id="cvPolar" height="260" style="margin-top:10px;display:none"></canvas>
+    <div class="note" id="oSweep"></div>
+  </div>
+
+  <div class="card">
+    <h2>Position source</h2>
+    <div class="note" id="oPos">—</div>
+    <label class="fld">Manual position (when GPS is poor)</label>
+    <button class="act alt" id="bManual">MANUAL: OFF</button>
+    <div class="note">When ON, tap the map to set where you are standing, and fixes use that instead of GPS.
+    Near houses, multipath often makes a map tap more accurate than the receiver.</div>
+  </div>
+</section>
+
+<section class="panel" id="p-map">
+  <div id="map"></div>
+  <div id="mapbar">
+    <div class="row" style="margin-top:0">
+      <button class="act" id="bSolve">SOLVE</button>
+      <button class="act alt" id="bFit">FIT VIEW</button>
+    </div>
+    <div class="note" id="oSolve">Take fixes, then solve.</div>
+  </div>
+</section>
+
+<section class="panel" id="p-dat">
+  <div class="card">
+    <h2>Fixes</h2>
+    <div id="tblWrap"><div class="bigmsg">No fixes yet.</div></div>
+    <div class="row">
+      <button class="act alt" id="bExport">EXPORT JSON</button>
+      <button class="act danger" id="bClear">CLEAR ALL</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Model</h2>
+    <label class="fld">Air absorption &alpha; = <span id="vAlpha">0.20</span> dB/m</label>
+    <input type="range" id="sAlpha" min="0" max="0.6" step="0.01" value="0.20">
+    <div class="note">Atmospheric absorption at the carrier frequency. Around 0.2 dB/m near 14 kHz in mild
+    conditions; higher in cold dry air, lower at high humidity. Only matters over long baselines.</div>
+    <label class="fld">Bearing uncertainty &sigma; = <span id="vSigB">15</span>&deg;</label>
+    <input type="range" id="sSigB" min="3" max="45" step="1" value="15">
+    <label class="fld">Level uncertainty &sigma; = <span id="vSigL">4</span> dB</label>
+    <input type="range" id="sSigL" min="1" max="15" step="0.5" value="4">
+  </div>
+  <div class="card">
+    <h2>About</h2>
+    <div class="note">Locks a narrowband tone, measures its burst level as signal-to-local-noise so overall gain
+    drift cancels out, then combines bearing rays and an inverse-square-plus-absorption level model into a
+    likelihood surface over the map. The bright region is where the source can be; a tight blob means the fixes
+    actually constrain it, a smeared one means they do not. Reflections off hard surfaces are the main error
+    source &mdash; at 2&ndash;3 cm wavelength sound bounces almost like light, so a strong bearing can point at a
+    wall rather than the emitter.</div>
+  </div>
+</section>
+
+</main>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+"use strict";
+/* ---------- tiny helpers ---------- */
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const fmt=(v,d=1)=>v==null||!isFinite(v)?"—":v.toFixed(d);
+const R_EARTH=6378137;
+function toXY(lat,lon,lat0,lon0){
+  const k=Math.cos(lat0*Math.PI/180);
+  return [(lon-lon0)*Math.PI/180*R_EARTH*k,(lat-lat0)*Math.PI/180*R_EARTH];
+}
+function toLL(x,y,lat0,lon0){
+  const k=Math.cos(lat0*Math.PI/180);
+  return [lat0+y/R_EARTH*180/Math.PI, lon0+x/(R_EARTH*k)*180/Math.PI];
+}
+function wrap180(a){a=((a+180)%360+360)%360-180;return a;}
+function median(a){if(!a.length)return NaN;const b=Float64Array.from(a).sort();const n=b.length;
+  return n%2?b[(n-1)/2]:(b[n/2-1]+b[n/2])/2;}
+
+/* iterative radix-2 FFT, in place */
+function fft(re,im){
+  const n=re.length;
+  for(let i=1,j=0;i<n;i++){
+    let bit=n>>1;
+    for(;j&bit;bit>>=1) j^=bit;
+    j^=bit;
+    if(i<j){const tr=re[i];re[i]=re[j];re[j]=tr;const ti=im[i];im[i]=im[j];im[j]=ti;}
+  }
+  for(let len=2;len<=n;len<<=1){
+    const ang=-2*Math.PI/len, wr=Math.cos(ang), wi=Math.sin(ang);
+    for(let i=0;i<n;i+=len){
+      let cr=1,ci=0;
+      for(let k=0;k<len>>1;k++){
+        const ur=re[i+k],ui=im[i+k],a=re[i+k+(len>>1)],b=im[i+k+(len>>1)];
+        const vr=a*cr-b*ci, vi=a*ci+b*cr;
+        re[i+k]=ur+vr; im[i+k]=ui+vi;
+        re[i+k+(len>>1)]=ur-vr; im[i+k+(len>>1)]=ui-vi;
+        const nr=cr*wr-ci*wi; ci=cr*wi+ci*wr; cr=nr;
+      }
+    }
+  }
+}
+function dpr(cv,h){const r=window.devicePixelRatio||1;const w=cv.clientWidth||320;
+  cv.width=Math.round(w*r);cv.height=Math.round(h*r);const c=cv.getContext("2d");
+  c.setTransform(r,0,0,r,0,0);return [c,w,h];}
+
+/* ---------- state ---------- */
+const S={
+  running:false, ctx:null, analyser:null, buf:null, fs:48000, binHz:1,
+  f0:null, bw:120, minF:7000, zoom:false,
+  snr:null, snrHist:[],            /* {t,snr} short rolling for fixes */
+  env:[],                          /* {t,p} band power envelope */
+  bpm:null, duty:null, pulseQ:0,
+  pos:null, posAcc:null, manual:false, manualPos:null,
+  heading:null, headingOK:false,
+  sweeping:false, sweepData:[], sweepBest:null,
+  fixes:[], alpha:0.20, sigB:15, sigL:4,
+  map:null, layers:null, heatOverlay:null, solution:null
+};
+
+/* ---------- audio ---------- */
+async function startAudio(){
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{
+    echoCancellation:false, noiseSuppression:false, autoGainControl:false,
+    channelCount:1, sampleRate:48000
+  }});
+  const tr=stream.getAudioTracks()[0];
+  let st={}; try{st=tr.getSettings()||{};}catch(e){}
+  const bad=[];
+  if(st.autoGainControl)   bad.push("AGC");
+  if(st.noiseSuppression)  bad.push("noise suppression");
+  if(st.echoCancellation)  bad.push("echo cancellation");
+  const AC=window.AudioContext||window.webkitAudioContext;
+  S.ctx=new AC({sampleRate:48000});
+  if(S.ctx.state==="suspended") await S.ctx.resume();
+  const src=S.ctx.createMediaStreamSource(stream);
+  S.analyser=S.ctx.createAnalyser();
+  S.analyser.fftSize=16384;
+  S.analyser.smoothingTimeConstant=0;
+  S.analyser.minDecibels=-140; S.analyser.maxDecibels=0;
+  src.connect(S.analyser);
+  S.buf=new Float32Array(S.analyser.frequencyBinCount);
+  S.fs=S.ctx.sampleRate;
+  S.binHz=S.fs/S.analyser.fftSize;
+  return bad;
+}
+
+/* convert analyser dB bins -> band power + local noise floor -> SNR dB */
+function measure(){
+  S.analyser.getFloatFrequencyData(S.buf);
+  const n=S.buf.length;
+  if(S.f0==null) return null;
+  const b0=clamp(Math.floor((S.f0-S.bw)/S.binHz),0,n-1);
+  const b1=clamp(Math.ceil ((S.f0+S.bw)/S.binHz),0,n-1);
+  let p=0, nb=0;
+  for(let i=b0;i<=b1;i++){ p+=Math.pow(10,S.buf[i]/10); nb++; }
+  /* guard region: 2x..6x the band half-width either side */
+  const g=[];
+  const gi=[[Math.floor((S.f0-6*S.bw)/S.binHz),Math.floor((S.f0-2*S.bw)/S.binHz)],
+            [Math.ceil ((S.f0+2*S.bw)/S.binHz),Math.ceil ((S.f0+6*S.bw)/S.binHz)]];
+  for(const [a,b] of gi) for(let i=clamp(a,0,n-1);i<=clamp(b,0,n-1);i++) g.push(S.buf[i]);
+  const nf=g.length?Math.pow(10,median(g)/10):1e-14;
+  const snr=10*Math.log10(Math.max(p,1e-20)/Math.max(nf*nb,1e-20));
+  return {p,snr};
+}
+
+/* pulse analysis on the band-power envelope */
+function analysePulse(){
+  const N=512, FS=50, span=N/FS;
+  const now=performance.now()/1000;
+  const e=S.env;
+  while(e.length && now-e[0].t>12) e.shift();
+  if(e.length<60 || now-e[0].t<span*0.9) return;
+  const re=new Float64Array(N), im=new Float64Array(N);
+  const t0=now-span;
+  let j=0;
+  for(let i=0;i<N;i++){
+    const t=t0+i/FS;
+    while(j<e.length-2 && e[j+1].t<t) j++;
+    const a=e[j], b=e[Math.min(j+1,e.length-1)];
+    const f=(b.t>a.t)?(t-a.t)/(b.t-a.t):0;
+    re[i]=a.p+(b.p-a.p)*clamp(f,0,1);
+  }
+  const vals=Array.from(re);
+  const lo=vals.slice().sort((x,y)=>x-y)[Math.floor(N*0.10)];
+  const hi=vals.slice().sort((x,y)=>x-y)[Math.floor(N*0.90)];
+  const thr=(lo+hi)/2;
+  S.duty=100*vals.filter(v=>v>thr).length/N;
+  let mean=0; for(let i=0;i<N;i++) mean+=re[i]; mean/=N;
+  for(let i=0;i<N;i++){ re[i]=(re[i]-mean)*(0.5-0.5*Math.cos(2*Math.PI*i/(N-1))); im[i]=0; }
+  fft(re,im);
+  let best=-1,bi=0; const mags=[];
+  const kMin=Math.max(1,Math.round(0.5*N/FS)), kMax=Math.round(24*N/FS);
+  for(let k=kMin;k<=kMax && k<N/2;k++){
+    const m=Math.hypot(re[k],im[k]); mags.push(m);
+    if(m>best){best=m;bi=k;}
+  }
+  const med=median(mags);
+  S.pulseQ = med>0 ? best/med : 0;
+  /* parabolic interpolation for sub-bin accuracy */
+  const m0=Math.hypot(re[bi-1],im[bi-1]), m1=best, m2=Math.hypot(re[bi+1],im[bi+1]);
+  const d=(m0-m2)/(2*(m0-2*m1+m2))||0;
+  S.bpm = (bi+clamp(d,-0.5,0.5))*FS/N*60;
+}
+</script>
+<script>
+"use strict";
+/* ---------- sensors ---------- */
+function startGeo(){
+  if(!navigator.geolocation){ $("pGps").className="pill err"; return; }
+  navigator.geolocation.watchPosition(p=>{
+    S.pos=[p.coords.latitude,p.coords.longitude];
+    S.posAcc=p.coords.accuracy;
+    $("pGps").className="pill on";
+    paintPos();
+  },e=>{
+    $("pGps").className="pill err";
+    $("oPos").textContent="GPS error: "+e.message+". Use manual positioning.";
+  },{enableHighAccuracy:true,maximumAge:2000,timeout:15000});
+}
+async function startOrient(){
+  const need=typeof DeviceOrientationEvent!=="undefined" &&
+             typeof DeviceOrientationEvent.requestPermission==="function";
+  if(need){
+    try{ const r=await DeviceOrientationEvent.requestPermission();
+         if(r!=="granted"){ $("pCmp").className="pill err"; return; } }
+    catch(e){ $("pCmp").className="pill err"; return; }
+  }
+  const h=e=>{
+    let hd=null;
+    if(typeof e.webkitCompassHeading==="number") hd=e.webkitCompassHeading;
+    else if(e.alpha!=null && (e.absolute||e.type==="deviceorientationabsolute")) hd=(360-e.alpha)%360;
+    if(hd!=null && isFinite(hd)){ S.heading=hd; if(!S.headingOK){S.headingOK=true;$("pCmp").className="pill on";} }
+  };
+  window.addEventListener("deviceorientationabsolute",h,true);
+  window.addEventListener("deviceorientation",h,true);
+  setTimeout(()=>{ if(!S.headingOK){ $("pCmp").className="pill err";
+    $("oSweep").innerHTML='<span style="color:var(--warn)">No absolute compass on this device. '+
+    'Bearing sweeps are unavailable; use level fixes only.</span>'; } },4000);
+}
+function paintPos(){
+  const p=curPos();
+  $("oPos").textContent = !p ? "No position yet."
+    : (S.manual&&S.manualPos ? "Manual: " : "GPS: ")+p[0].toFixed(6)+", "+p[1].toFixed(6)+
+      (S.manual&&S.manualPos ? "" : "  ±"+fmt(S.posAcc,0)+" m")+
+      (S.heading!=null ? "   heading "+fmt(S.heading,0)+"°" : "");
+}
+const curPos=()=> (S.manual&&S.manualPos) ? S.manualPos : S.pos;
+
+/* ---------- drawing ---------- */
+function drawSpec(){
+  const [c,w,h]=dpr($("cvSpec"),150);
+  c.clearRect(0,0,w,h);
+  if(!S.buf){ c.fillStyle="#30363d"; c.font="11px monospace";
+    c.fillText("microphone not started",10,h/2); return; }
+  const n=S.buf.length, nyq=S.fs/2;
+  let lo=0, hi=nyq;
+  if(S.zoom && S.f0){ lo=Math.max(0,S.f0-1200); hi=Math.min(nyq,S.f0+1200); }
+  const i0=Math.floor(lo/S.binHz), i1=Math.ceil(hi/S.binHz);
+  const MIN=-125, MAX=-25;
+  const yOf=d=>h-((clamp(d,MIN,MAX)-MIN)/(MAX-MIN))*h;
+  /* band shading */
+  if(S.f0){
+    const xa=(S.f0-S.bw-lo)/(hi-lo)*w, xb=(S.f0+S.bw-lo)/(hi-lo)*w;
+    c.fillStyle="rgba(79,209,197,.14)"; c.fillRect(xa,0,Math.max(xb-xa,1.5),h);
+  }
+  c.strokeStyle="#1e242c"; c.lineWidth=1;
+  for(let d=MIN;d<=MAX;d+=25){ const y=yOf(d); c.beginPath();c.moveTo(0,y);c.lineTo(w,y);c.stroke(); }
+  c.beginPath(); c.strokeStyle="#4fd1c5"; c.lineWidth=1.2;
+  const step=Math.max(1,Math.floor((i1-i0)/w));
+  let first=true;
+  for(let i=i0;i<=i1 && i<n;i+=step){
+    let m=-200; for(let k=i;k<Math.min(i+step,n);k++) if(S.buf[k]>m) m=S.buf[k];
+    const x=(i*S.binHz-lo)/(hi-lo)*w, y=yOf(m);
+    if(first){c.moveTo(x,y);first=false;} else c.lineTo(x,y);
+  }
+  c.stroke();
+  c.fillStyle="#8b949e"; c.font="9px monospace";
+  for(let f=Math.ceil(lo/2000)*2000; f<hi; f+=2000){
+    const x=(f-lo)/(hi-lo)*w;
+    c.fillText((f/1000)+"k",x+2,h-3);
+    c.strokeStyle="#1e242c"; c.beginPath();c.moveTo(x,0);c.lineTo(x,h);c.stroke();
+  }
+  if(!S.zoom){ const x=S.minF/(hi-lo)*w; c.strokeStyle="#f0b429"; c.setLineDash([3,3]);
+    c.beginPath();c.moveTo(x,0);c.lineTo(x,h);c.stroke(); c.setLineDash([]); }
+}
+function drawEnv(){
+  const [c,w,h]=dpr($("cvEnv"),75);
+  c.clearRect(0,0,w,h);
+  const e=S.env; if(e.length<4) return;
+  const now=performance.now()/1000, span=4;
+  const vis=e.filter(d=>now-d.t<=span);
+  if(vis.length<4) return;
+  let mx=0; for(const d of vis) if(d.p>mx) mx=d.p;
+  if(mx<=0) return;
+  c.beginPath(); c.strokeStyle="#4fd1c5"; c.lineWidth=1.2;
+  vis.forEach((d,i)=>{ const x=(1-(now-d.t)/span)*w, y=h-(d.p/mx)*(h-6)-3;
+    i?c.lineTo(x,y):c.moveTo(x,y); });
+  c.stroke();
+  c.fillStyle="#8b949e"; c.font="9px monospace"; c.fillText("4 s",4,11);
+}
+function drawPolar(){
+  const cv=$("cvPolar"); const [c,w,h]=dpr(cv,130);
+  c.clearRect(0,0,w,h);
+  const cx=w/2, cy=h/2, rad=Math.min(w,h)/2-16;
+  const bins=S.sweepBins||null;
+  c.strokeStyle="#2b323c"; c.lineWidth=1;
+  [1,.66,.33].forEach(f=>{c.beginPath();c.arc(cx,cy,rad*f,0,7);c.stroke();});
+  c.fillStyle="#8b949e"; c.font="9px monospace";
+  c.fillText("N",cx-3,cy-rad-5); c.fillText("E",cx+rad+4,cy+3);
+  c.fillText("S",cx-3,cy+rad+12); c.fillText("W",cx-rad-12,cy+3);
+  if(!bins) return;
+  const fin=bins.filter(v=>isFinite(v));
+  if(fin.length<6) return;
+  const mn=Math.min(...fin), mx=Math.max(...fin), rg=Math.max(mx-mn,1e-6);
+  c.beginPath(); c.strokeStyle="#4fd1c5"; c.lineWidth=1.6;
+  let started=false;
+  for(let i=0;i<=bins.length;i++){
+    const v=bins[i%bins.length]; if(!isFinite(v)) {started=false; continue;}
+    const a=(i%bins.length)*10*Math.PI/180;
+    const r=6+((v-mn)/rg)*(rad-6);
+    const x=cx+r*Math.sin(a), y=cy-r*Math.cos(a);
+    started?c.lineTo(x,y):c.moveTo(x,y); started=true;
+  }
+  c.stroke();
+  if(S.sweepBest!=null){
+    const a=S.sweepBest*Math.PI/180;
+    c.beginPath(); c.strokeStyle="#f0b429"; c.lineWidth=2;
+    c.moveTo(cx,cy); c.lineTo(cx+rad*Math.sin(a),cy-rad*Math.cos(a)); c.stroke();
+  }
+}
+
+/* ---------- main loop ---------- */
+function loop(){
+  if(S.running){
+    const m=measure();
+    const now=performance.now()/1000;
+    if(m){
+      S.snr=m.snr;
+      S.env.push({t:now,p:m.p});
+      S.snrHist.push({t:now,snr:m.snr});
+      while(S.snrHist.length && now-S.snrHist[0].t>6) S.snrHist.shift();
+      if(S.sweeping && S.heading!=null) S.sweepData.push({h:S.heading,snr:m.snr});
+      $("oSnr").innerHTML=fmt(m.snr,1)+'<span class="u"> dB</span>';
+    }
+    analysePulse();
+    if(S.bpm!=null){
+      $("oBpm").innerHTML=fmt(S.bpm,1)+'<span class="u"> bpm</span>';
+      $("oDuty").innerHTML=fmt(S.duty,0)+'<span class="u"> %</span>';
+      const q=S.pulseQ;
+      $("oPulseQ").innerHTML = q>6
+        ? '<span style="color:var(--good)">Strong periodic modulation ('+fmt(S.bpm/60,2)+' Hz, confidence '+fmt(q,1)+'×). </span>'
+        : q>3 ? 'Weak periodicity (confidence '+fmt(q,1)+'×) — treat the rate as provisional.'
+              : 'No clear pulsing. The source may be continuous, or buried in noise.';
+    }
+    drawSpec(); drawEnv();
+    if(S.sweeping) reduceSweep(), drawPolar();
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- sweep ---------- */
+function reduceSweep(){
+  const bins=new Array(36).fill(NaN), cnt=new Array(36).fill(0);
+  for(const d of S.sweepData){
+    const i=Math.floor(((d.h%360)+360)%360/10)%36;
+    if(!isFinite(bins[i])||d.snr>bins[i]) bins[i]=d.snr;   /* peak-hold: source is pulsed */
+    cnt[i]++;
+  }
+  /* circular 3-bin smooth over filled bins */
+  const sm=bins.map((v,i)=>{
+    const vs=[-1,0,1].map(k=>bins[(i+k+36)%36]).filter(isFinite);
+    return vs.length?vs.reduce((a,b)=>a+b)/vs.length:NaN;
+  });
+  S.sweepBins=sm;
+  const fin=sm.map((v,i)=>({v,i})).filter(o=>isFinite(o.v));
+  S.sweepCoverage=fin.length/36;
+  if(fin.length>=6){
+    const best=fin.reduce((a,b)=>b.v>a.v?b:a);
+    S.sweepBest=best.i*10+5;
+    S.sweepDepth=best.v-Math.min(...fin.map(o=>o.v));
+  }
+}
+
+/* ---------- fixes ---------- */
+function burstLevel(){
+  /* top-decile SNR over the last few seconds: the burst peaks, not the gaps */
+  const v=S.snrHist.map(d=>d.snr).sort((a,b)=>b-a);
+  if(!v.length) return null;
+  const k=Math.max(1,Math.floor(v.length*0.10));
+  return v.slice(0,k).reduce((a,b)=>a+b)/k;
+}
+function addFix(type,extra){
+  const p=curPos();
+  if(!p){ alertBox("No position available. Turn on manual positioning and tap the map."); return; }
+  const f=Object.assign({
+    id:Date.now(), type, lat:p[0], lon:p[1],
+    acc:(S.manual&&S.manualPos)?null:S.posAcc,
+    f0:S.f0, snr:burstLevel(), bpm:S.bpm, t:new Date().toISOString()
+  },extra||{});
+  S.fixes.push(f); renderTable(); renderMap(); save();
+  if(navigator.vibrate) try{navigator.vibrate(40);}catch(e){}
+}
+function alertBox(msg){ $("oSweep").innerHTML='<span style="color:var(--bad)">'+msg+'</span>'; }
+
+/* ---------- solver ---------- */
+function solve(){
+  const bs=S.fixes.filter(f=>f.type==="b"), ls=S.fixes.filter(f=>f.type==="l");
+  if(bs.length+ls.length<2 || (bs.length<2 && ls.length<3)){
+    $("oSolve").innerHTML='<span style="color:var(--warn)">Need at least 2 bearing fixes, or 3 level fixes, '+
+      'to constrain a position.</span>'; return null;
+  }
+  const lat0=S.fixes[0].lat, lon0=S.fixes[0].lon;
+  const pts=S.fixes.map(f=>toXY(f.lat,f.lon,lat0,lon0));
+  const xs=pts.map(p=>p[0]), ys=pts.map(p=>p[1]);
+  const ext=Math.max(Math.max(...xs)-Math.min(...xs), Math.max(...ys)-Math.min(...ys), 20);
+  const pad=Math.max(60,ext*1.6);
+  const x0=Math.min(...xs)-pad, x1=Math.max(...xs)+pad;
+  const y0=Math.min(...ys)-pad, y1=Math.max(...ys)+pad;
+  const G=96;
+  const bxy=bs.map(f=>({p:toXY(f.lat,f.lon,lat0,lon0),b:f.bearing}));
+  const lxy=ls.map(f=>({p:toXY(f.lat,f.lon,lat0,lon0),s:f.snr}));
+  const A=S.alpha, SB=S.sigB, SL=S.sigL;
+  const costAt=(X,Y)=>{
+    let c=0;
+    for(const o of bxy){
+      const pred=(Math.atan2(X-o.p[0],Y-o.p[1])*180/Math.PI+360)%360;
+      const d=wrap180(pred-o.b)/SB; c+=d*d;
+    }
+    if(lxy.length>=2){
+      let sum=0; const r=[];
+      for(const o of lxy){
+        const d=Math.max(Math.hypot(X-o.p[0],Y-o.p[1]),1);
+        const v=o.s-(-20*Math.log10(d)-A*d); r.push(v); sum+=v;
+      }
+      const L1=sum/r.length;
+      for(const v of r){ const e=(v-L1)/SL; c+=e*e; }
+    }
+    return c;
+  };
+  const cost=new Float64Array(G*G);
+  for(let gy=0;gy<G;gy++){
+    const Y=y0+(y1-y0)*(gy+0.5)/G;
+    for(let gx=0;gx<G;gx++) cost[gy*G+gx]=costAt(x0+(x1-x0)*(gx+0.5)/G,Y);
+  }
+  let mn=Infinity,mi=0;
+  for(let i=0;i<cost.length;i++) if(cost[i]<mn){mn=cost[i];mi=i;}
+  /* refine: second grid over +/-2 coarse cells around the coarse minimum */
+  let bx=x0+(x1-x0)*((mi%G)+0.5)/G, by=y0+(y1-y0)*(Math.floor(mi/G)+0.5)/G;
+  {
+    const hx=2*(x1-x0)/G, hy=2*(y1-y0)/G, F=40;
+    let fm=Infinity, fx=bx, fy=by;
+    for(let j=0;j<=F;j++){
+      const Y=by-hy+2*hy*j/F;
+      for(let i=0;i<=F;i++){
+        const X=bx-hx+2*hx*i/F, c=costAt(X,Y);
+        if(c<fm){fm=c;fx=X;fy=Y;}
+      }
+    }
+    bx=fx; by=fy; mn=Math.min(mn,fm);
+  }
+  const lik=new Float64Array(G*G);
+  let area=0;
+  for(let i=0;i<cost.length;i++){ lik[i]=Math.exp(-0.5*(cost[i]-mn)); if(lik[i]>0.32) area++; }
+  const cellA=((x1-x0)/G)*((y1-y0)/G);
+  const rad=Math.sqrt(area*cellA/Math.PI);
+  const [slat,slon]=toLL(bx,by,lat0,lon0);
+  S.solution={lat:slat,lon:slon,rad,lik,G,x0,x1,y0,y1,lat0,lon0,
+              nb:bs.length,nl:ls.length};
+  renderMap();
+  $("oSolve").innerHTML='<b>'+slat.toFixed(6)+", "+slon.toFixed(6)+'</b><br>'+
+    '68% region ≈ '+fmt(rad,0)+' m radius · '+bs.length+' bearing, '+ls.length+' level<br>'+
+    '<a href="https://www.google.com/maps/search/?api=1&query='+slat+','+slon+
+    '" target="_blank" rel="noopener" style="color:var(--accent)">Open in Google Maps</a>'+
+    (rad>40?'<br><span style="color:var(--warn)">Region is large — the fixes do not strongly constrain it. '+
+      'Take more, spread further apart.</span>':'');
+  return S.solution;
+}
+</script>
+<script>
+"use strict";
+/* ---------- map ---------- */
+const HAS_L = typeof L!=="undefined";
+function initMap(){
+  if(!HAS_L){ $("map").innerHTML='<div class="bigmsg">Map library failed to load. '+
+    'Fixes and solving still work; use Export to view them elsewhere.</div>'; return; }
+  S.map=L.map("map",{zoomControl:true,attributionControl:true}).setView([32.9,-96.6],17);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    {maxZoom:22,maxNativeZoom:19,attribution:"&copy; OpenStreetMap"}).addTo(S.map);
+  S.layers=L.layerGroup().addTo(S.map);
+  S.map.on("click",e=>{
+    if(!S.manual) return;
+    S.manualPos=[e.latlng.lat,e.latlng.lng];
+    paintPos(); renderMap();
+  });
+}
+function renderMap(){
+  if(!S.map) return;
+  S.layers.clearLayers();
+  if(S.heatOverlay){ S.map.removeLayer(S.heatOverlay); S.heatOverlay=null; }
+  const sol=S.solution;
+  if(sol){
+    const cv=document.createElement("canvas");
+    cv.width=sol.G; cv.height=sol.G;
+    const c=cv.getContext("2d"), img=c.createImageData(sol.G,sol.G);
+    for(let gy=0;gy<sol.G;gy++) for(let gx=0;gx<sol.G;gx++){
+      const v=sol.lik[gy*sol.G+gx];
+      const o=((sol.G-1-gy)*sol.G+gx)*4;
+      const t=Math.pow(clamp(v,0,1),0.45);
+      img.data[o]=Math.round(40+215*t);
+      img.data[o+1]=Math.round(20+190*Math.pow(t,1.6));
+      img.data[o+2]=Math.round(90*(1-t)+40*t);
+      img.data[o+3]=Math.round(205*t);
+    }
+    c.putImageData(img,0,0);
+    const sw=toLL(sol.x0,sol.y0,sol.lat0,sol.lon0), ne=toLL(sol.x1,sol.y1,sol.lat0,sol.lon0);
+    S.heatOverlay=L.imageOverlay(cv.toDataURL(),[sw,ne],{opacity:0.72}).addTo(S.map);
+    L.circleMarker([sol.lat,sol.lon],{radius:7,color:"#fff",weight:2,
+      fillColor:"#f85149",fillOpacity:1}).addTo(S.layers).bindPopup("Most likely source");
+    L.circle([sol.lat,sol.lon],{radius:sol.rad,color:"#f85149",weight:1,
+      opacity:.7,fill:false,dashArray:"4 4"}).addTo(S.layers);
+  }
+  for(const f of S.fixes){
+    if(f.type==="b"){
+      L.circleMarker([f.lat,f.lon],{radius:5,color:"#79c0ff",weight:2,
+        fillColor:"#1d3a52",fillOpacity:1}).addTo(S.layers)
+        .bindPopup("Bearing "+fmt(f.bearing,0)+"°");
+      const a=f.bearing*Math.PI/180, len=120;
+      const dx=len*Math.sin(a), dy=len*Math.cos(a);
+      const end=toLL(dx,dy,f.lat,f.lon);
+      L.polyline([[f.lat,f.lon],end],{color:"#79c0ff",weight:2,opacity:.8}).addTo(S.layers);
+    }else{
+      L.circleMarker([f.lat,f.lon],{radius:5,color:"#7ee787",weight:2,
+        fillColor:"#1f3d2b",fillOpacity:1}).addTo(S.layers)
+        .bindPopup("Level "+fmt(f.snr,1)+" dB");
+    }
+  }
+  const p=curPos();
+  if(p) L.circleMarker(p,{radius:6,color:"#4fd1c5",weight:2,
+    fillColor:"#4fd1c5",fillOpacity:.35}).addTo(S.layers).bindPopup("You");
+}
+function fitView(){
+  if(!S.map) return;
+  const pts=S.fixes.map(f=>[f.lat,f.lon]);
+  const p=curPos(); if(p) pts.push(p);
+  if(S.solution) pts.push([S.solution.lat,S.solution.lon]);
+  if(!pts.length) return;
+  S.map.fitBounds(L.latLngBounds(pts).pad(0.35));
+}
+
+/* ---------- table / storage ---------- */
+function renderTable(){
+  const w=$("tblWrap");
+  if(!S.fixes.length){ w.innerHTML='<div class="bigmsg">No fixes yet.</div>'; return; }
+  let h='<table><tr><th></th><th>Time</th><th>SNR</th><th>Brg</th><th>Acc</th><th></th></tr>';
+  for(const f of S.fixes){
+    h+='<tr><td><span class="tag '+f.type+'">'+(f.type==="b"?"BRG":"LVL")+'</span></td>'+
+       '<td>'+new Date(f.t).toLocaleTimeString()+'</td>'+
+       '<td>'+fmt(f.snr,1)+'</td>'+
+       '<td>'+(f.bearing!=null?fmt(f.bearing,0)+"°":"—")+'</td>'+
+       '<td>'+(f.acc!=null?fmt(f.acc,0)+"m":"man")+'</td>'+
+       '<td><button data-del="'+f.id+'" style="background:none;border:none;color:var(--bad);'+
+       'font:700 14px monospace;cursor:pointer">×</button></td></tr>';
+  }
+  w.innerHTML=h+'</table>';
+  w.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{
+    S.fixes=S.fixes.filter(f=>String(f.id)!==b.dataset.del);
+    S.solution=null; renderTable(); renderMap(); save();
+  });
+}
+function save(){ try{ localStorage.setItem("tonefix",JSON.stringify(S.fixes)); }catch(e){} }
+function load(){ try{ const v=localStorage.getItem("tonefix"); if(v) S.fixes=JSON.parse(v)||[]; }catch(e){} }
+
+/* ---------- UI ---------- */
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.remove("sel"));
+  document.querySelectorAll(".panel").forEach(x=>x.classList.remove("sel"));
+  b.classList.add("sel"); $("p-"+b.dataset.t).classList.add("sel");
+  if(b.dataset.t==="map" && S.map) setTimeout(()=>{S.map.invalidateSize();fitView();},60);
+});
+$("bStart").onclick=async()=>{
+  $("bStart").disabled=true; $("bStart").textContent="starting…";
+  try{
+    const bad=await startAudio();
+    S.running=true;
+    $("pAud").className="pill on";
+    $("cStart").style.display="none";
+    $("bLevel").disabled=false; $("bSweep").disabled=false;
+    if(bad.length) $("oPulseQ").innerHTML='<span style="color:var(--warn)">Browser refused to disable: '+
+      bad.join(", ")+'. Levels will drift and bearings may be unusable. Try Chrome, or another browser.</span>';
+    startGeo(); startOrient();
+    try{ if(navigator.wakeLock) await navigator.wakeLock.request("screen"); }catch(e){}
+  }catch(e){
+    $("bStart").disabled=false; $("bStart").textContent="Enable microphone & sensors";
+    $("startErr").style.display="block";
+    $("startErr").textContent="Failed: "+e.message+
+      (location.protocol!=="https:"&&location.hostname!=="localhost"
+        ? "  — this page must be served over HTTPS." : "");
+    $("pAud").className="pill err";
+  }
+};
+$("bLock").onclick=()=>{
+  if(!S.buf) return;
+  if(S.f0!==null && S.zoom===false && $("bLock").dataset.mode==="clear"){ }
+  const n=S.buf.length, i0=Math.floor(S.minF/S.binHz);
+  let bi=i0, bv=-999;
+  for(let i=i0;i<n;i++) if(S.buf[i]>bv){bv=S.buf[i];bi=i;}
+  /* parabolic refine */
+  const a=S.buf[Math.max(bi-1,0)], b=S.buf[bi], c2=S.buf[Math.min(bi+1,n-1)];
+  const d=(a-c2)/(2*(a-2*b+c2))||0;
+  S.f0=(bi+clamp(d,-0.5,0.5))*S.binHz;
+  S.env=[]; S.snrHist=[];
+  $("oF0").innerHTML=fmt(S.f0,0)+'<span class="u"> Hz</span>';
+  S.zoom=true; $("bZoom").textContent="ZOOM: LOCK";
+};
+$("bZoom").onclick=()=>{ S.zoom=!S.zoom; $("bZoom").textContent="ZOOM: "+(S.zoom?"LOCK":"FULL"); };
+$("sMinF").oninput=e=>{ S.minF=+e.target.value; $("vMinF").textContent=S.minF; };
+$("sBw").oninput  =e=>{ S.bw=+e.target.value;   $("vBw").textContent=S.bw; };
+$("sAlpha").oninput=e=>{ S.alpha=+e.target.value; $("vAlpha").textContent=S.alpha.toFixed(2); };
+$("sSigB").oninput =e=>{ S.sigB=+e.target.value;  $("vSigB").textContent=S.sigB; };
+$("sSigL").oninput =e=>{ S.sigL=+e.target.value;  $("vSigL").textContent=S.sigL; };
+$("bManual").onclick=()=>{ S.manual=!S.manual;
+  $("bManual").textContent="MANUAL: "+(S.manual?"ON — tap map":"OFF"); paintPos(); };
+$("bLevel").onclick=()=>{
+  if(S.f0==null){ alertBox("Lock a carrier first."); return; }
+  addFix("l");
+};
+$("bSweep").onclick=()=>{
+  if(S.f0==null){ alertBox("Lock a carrier first."); return; }
+  if(!S.headingOK){ alertBox("No compass heading available on this device."); return; }
+  if(!S.sweeping){
+    S.sweeping=true; S.sweepData=[]; S.sweepBins=null; S.sweepBest=null;
+    $("cvPolar").style.display="block";
+    $("bSweep").textContent="STOP SWEEP"; $("bSweep").classList.remove("alt");
+    $("oSweep").textContent="Turning… cover the full circle slowly.";
+  }else{
+    S.sweeping=false;
+    $("bSweep").textContent="START BEARING SWEEP"; $("bSweep").classList.add("alt");
+    reduceSweep(); drawPolar();
+    const cov=S.sweepCoverage||0, dep=S.sweepDepth||0;
+    if(cov<0.6){ alertBox("Only "+Math.round(cov*100)+"% of the circle covered. Sweep again, slower."); return; }
+    if(dep<3){ alertBox("Front-to-back difference only "+fmt(dep,1)+" dB — too flat to give a bearing. "+
+      "Get closer, or rely on level fixes."); return; }
+    addFix("b",{bearing:S.sweepBest});
+    $("oSweep").innerHTML='<span style="color:var(--good)">Bearing '+fmt(S.sweepBest,0)+
+      '° recorded ('+fmt(dep,1)+' dB depth, '+Math.round(cov*100)+'% coverage).</span>';
+  }
+};
+$("bSolve").onclick=solve;
+$("bFit").onclick=fitView;
+$("bClear").onclick=()=>{ if(!S.fixes.length) return;
+  S.fixes=[]; S.solution=null; renderTable(); renderMap(); save(); };
+$("bExport").onclick=()=>{
+  const data={app:"tonefix",exported:new Date().toISOString(),
+    alpha:S.alpha,sigB:S.sigB,sigL:S.sigL,
+    solution:S.solution?{lat:S.solution.lat,lon:S.solution.lon,radius_m:S.solution.rad}:null,
+    fixes:S.fixes};
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="tonefix-"+new Date().toISOString().replace(/[:.]/g,"-")+".json";
+  document.body.appendChild(a); a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);
+};
+
+/* ---------- go ---------- */
+load(); initMap(); renderTable(); renderMap(); drawSpec(); drawPolar();
+window.addEventListener("resize",()=>{drawSpec();drawEnv();drawPolar();});
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
